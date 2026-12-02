@@ -2,104 +2,47 @@
 
 [![CI](https://github.com/sebas-avl/runbook-assistant/actions/workflows/ci.yml/badge.svg)](https://github.com/sebas-avl/runbook-assistant/actions/workflows/ci.yml)
 
-A small RAG service on Amazon Bedrock that answers questions about technical documentation and cites its sources. The app is deliberately simple: the point of this repository is how it is tested, packaged, deployed and operated (Docker, AWS with Terraform, CI/CD, Kubernetes).
+A small RAG service on Amazon Bedrock that answers questions about technical documentation and cites its sources. The app is deliberately simple: this repository is about how it is tested, packaged, deployed and operated on AWS.
 
-## Status
+> **Status:** the service runs on ECS Fargate in private subnets, deployed with Terraform.
+>
+> **Next:** a load balancer to make it reachable from the internet, then deployments from GitHub Actions with OIDC, and later Kubernetes.
 
-- **Done:** the API runs locally and in a Docker image, with tests that need no AWS credentials. CI runs them on every pull request and scans the image and dependencies with Trivy. Terraform remote state: an S3 bucket with versioning, encryption and native state locking. The AWS network with Terraform: a VPC across two availability zones, public and private subnets, a NAT Gateway and security groups. A private ECR repository with scan on push, immutable tags and a lifecycle policy; images are tagged with the commit SHA.
-- **Next:** ECS Fargate behind a load balancer with Terraform, then the same service on Kubernetes.
+## What this project shows
+
+- **Containers:** a small, non-root Docker image built for `linux/amd64`, the architecture Fargate runs.
+- **CI:** GitHub Actions runs lint and tests on every pull request and blocks the merge if Trivy finds a critical vulnerability; `main` is protected.
+- **Infrastructure as code:** Terraform with remote state in S3 and native locking, split into three roots by lifecycle.
+- **AWS networking:** a VPC across two availability zones, public and private subnets, a NAT Gateway and security groups that only let the load balancer reach the service.
+- **AWS compute and security:** ECR with immutable tags, ECS Fargate, least-privilege IAM roles (the app can only call its two Bedrock models) and logs in CloudWatch.
+- **The app:** FastAPI, Amazon Bedrock (Titan embeddings and Nova Lite), a FAISS index, tests that run without AWS credentials and a small evaluation set.
 
 ## Architecture
 
 ![AWS architecture](docs/network.png)
 
-The load balancer sits in public subnets and is the only entry point. The containers run in private subnets with no public IP, and reach Amazon Bedrock and ECR through a single NAT Gateway. Details: [docs/network.md](docs/network.md).
+The load balancer (next step) sits in the public subnets and will be the only entry point. The containers run in private subnets with no public IP and reach Amazon Bedrock and ECR through a single NAT Gateway. Details: [docs/network.md](docs/network.md).
 
-## Run locally
+## Key decisions
 
-### Requirements
+| Decision | Why |
+|---|---|
+| ECS Fargate, not EC2 or EKS | No servers to manage, billed per second. Kubernetes comes later as its own stage. |
+| One NAT Gateway, not one per zone | Cost. Production would use one per availability zone. |
+| Three Terraform roots: `bootstrap`, `persistent`, `app` | Different lifecycles. `app` bills by the hour and is destroyed after every session; the image repository and the logs survive. |
+| S3 native state locking, no DynamoDB | The DynamoDB lock is deprecated in the S3 backend. |
+| Image tag = commit SHA, immutable | Every deployment is traceable to a commit, and a tag can never point to a different image. |
+| Separate execution and task roles | ECS pulls the image and writes the logs with one; the app calls Bedrock with the other. Neither can do the other's job. |
+| FAISS inside the app, not a vector database | Three documents and about 190 chunks: an extra service would add cost and nothing else. |
 
-- Python 3.12
-- An AWS account with Amazon Bedrock access in `eu-north-1` to Titan Text Embeddings V2 and Amazon Nova Lite
-- An AWS CLI profile with permission to call `bedrock:InvokeModel`
+## Costs
 
-### Install
+Everything that bills by the hour lives in `infra/app/` and is destroyed after every work session. A session of a few hours costs well under 1 USD, mostly the NAT Gateway (estimate from AWS list prices). Left running for a whole month, it would cost about 50 USD, which is why it is destroyed.
 
-```bash
-python3.12 -m venv .venv
-source .venv/bin/activate
-pip install -r requirements.txt
-```
+## Run it
 
-### Configure
-
-```bash
-export AWS_PROFILE=<your-profile>
-export AWS_REGION=eu-north-1
-export EMBEDDING_MODEL_ID=amazon.titan-embed-text-v2:0
-export TEXT_MODEL_ID=eu.amazon.nova-lite-v1:0
-```
-
-> [!WARNING]
-> Set these variables in every terminal tab that runs the app. A new tab starts without them and the app fails with `KeyError: 'AWS_REGION'`. No credentials are stored in the repository.
-
-### Start the API
-
-Run it from the repository root (paths are relative):
-
-```bash
-uvicorn main:app --reload
-```
-
-### Build the index
-
-In a second terminal tab:
-
-```bash
-curl -X POST localhost:8000/ingest \
-  -H "Content-Type: application/json" \
-  -d '{"documents": ["pods.md", "deployments.md", "services.md"]}'
-```
-
-This calls Titan once per chunk (about 190 calls) and takes about two minutes. Expected answer:
-
-```json
-{"status":"ok","documents_count":3,"chunks_count":191}
-```
-
-To index your own documents, put Markdown or plain-text files in `data/docs/` and list their names in the request. Each call rebuilds the index from only the files you list.
-
-Chunking and the `0.25` threshold were tuned on the Kubernetes documents; with other documents, retrieval quality may drop (see `eval/results.md`).
-
-### Ask a question
-
-```bash
-curl -X POST localhost:8000/ask \
-  -H "Content-Type: application/json" \
-  -d '{"question": "What is a Pod?"}'
-```
-
-The answer comes with its sources (`"sources": ["pods.md"]`). A question the documents cannot answer returns `"I don't know"` without calling the text model.
-
-> [!NOTE]
-> `/ingest` and `/ask` call Amazon Bedrock and are billed to your AWS account (a few cents for these three documents).
-
-## Run with Docker
-
-```bash
-docker build --platform linux/amd64 -t runbook-assistant:dev .
-docker run --rm -p 8000:8000 \
-  -v ~/.aws:/home/appuser/.aws:ro \
-  -e AWS_PROFILE=<your-profile> \
-  -e AWS_REGION=eu-north-1 \
-  -e EMBEDDING_MODEL_ID=amazon.titan-embed-text-v2:0 \
-  -e TEXT_MODEL_ID=eu.amazon.nova-lite-v1:0 \
-  runbook-assistant:dev
-```
-
-On an Apple Silicon Mac, Docker warns that the image platform (`linux/amd64`) does not match the host; the image is built for AWS Fargate and runs emulated, a bit slower.
-
-The image contains no credentials: your AWS profile is mounted read-only when the container starts. Build the index with `POST /ingest` as above; it lives inside the container and is lost when the container is removed.
+- **Locally or with Docker:** [docs/run-locally.md](docs/run-locally.md)
+- **On AWS (deploy and clean up):** [docs/operations.md](docs/operations.md)
 
 ## How it works
 
