@@ -21,7 +21,7 @@ A small RAG service on Amazon Bedrock that answers questions about technical doc
 
 ![AWS architecture](docs/network.png)
 
-The load balancer (next step) sits in the public subnets and will be the only entry point. The containers run in private subnets with no public IP and reach Amazon Bedrock and ECR through a single NAT Gateway. Details: [docs/network.md](docs/network.md).
+The diagram shows the finished AWS stage; **Status** above says what is built today. The load balancer in the public subnets is the only entry point. The containers run in private subnets with no public IP and reach Bedrock, ECR, S3, SSM and CloudWatch through a single NAT Gateway. Deployments come from GitHub Actions with OIDC, without stored AWS keys. Details: [docs/network.md](docs/network.md).
 
 ## Key decisions
 
@@ -33,6 +33,7 @@ The load balancer (next step) sits in the public subnets and will be the only en
 | S3 native state locking, no DynamoDB | The DynamoDB lock is deprecated in the S3 backend. |
 | Image tag = commit SHA, immutable | Every deployment is traceable to a commit, and a tag can never point to a different image. |
 | Separate execution and task roles | ECS pulls the image and writes the logs with one; the app calls Bedrock with the other. Neither can do the other's job. |
+| One task until the index is in S3 | While the index is on the container's disk, a second task would not have it. Two tasks, one per zone, come once the app is stateless. |
 | FAISS inside the app, not a vector database | Three documents and about 190 chunks: an extra service would add cost and nothing else. |
 
 ## Costs
