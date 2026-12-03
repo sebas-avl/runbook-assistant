@@ -1,9 +1,8 @@
-# Network
+# Architecture
 
-The target AWS architecture for runbook-assistant. The network is defined in
-[`infra/app/network.tf`](../infra/app/network.tf); the README status lists which parts are built.
+The target AWS architecture for runbook-assistant, as it will look when the AWS stage is finished. The README status lists which parts are built today. The network is defined in [`infra/app/network.tf`](../infra/app/network.tf).
 
-![AWS network diagram](network.png)
+![AWS architecture diagram](network.png)
 
 ## What is in it
 
@@ -15,6 +14,24 @@ The target AWS architecture for runbook-assistant. The network is defined in
 | NAT Gateway + Elastic IP | One, in public subnet A | Outbound internet for the private subnets (Bedrock, ECR). One NAT instead of one per AZ to keep costs down; production would use one per AZ. |
 | Security group `alb` | In: TCP 80 from `0.0.0.0/0`. Out: TCP 8000 to SG `service` | Anyone can call the API, and the ALB can only talk to the service. |
 | Security group `service` | In: TCP 8000 from SG `alb` only. Out: all | Only the ALB can reach the containers. Security groups are stateful, so replies need no extra rules. |
+
+## Outside the VPC
+
+| Service | Used by | What for |
+|---|---|---|
+| Amazon Bedrock | The app (task role) | Titan embeddings and Nova Lite answers |
+| Amazon ECR | ECS (execution role) | Pulls the image, tagged with the commit SHA |
+| CloudWatch Logs | ECS (execution role) | The app's logs, kept 7 days |
+| S3 index bucket | The app (task role) | The FAISS index, shared by every task |
+| SSM Parameter Store | ECS | The app's configuration |
+| S3 Terraform state | Terraform | Remote state with native locking |
+| GitHub Actions | The pipeline (OIDC role) | Tests and `terraform plan` on every pull request, deploy on merge, with no stored AWS keys |
+
+Calls from the tasks to these services leave through the NAT Gateway over HTTPS.
+
+## Two tasks, one NAT
+
+Two tasks, one per availability zone, only make sense once the index lives in S3: while it is written to the container's disk, a second task would not have it and `/ask` would fail depending on which task answers. A single NAT Gateway is a single point of failure: if its zone fails, tasks in the other zone lose access to Bedrock. One NAT per zone would remove that, at about twice the cost; this project accepts the risk.
 
 ## The two traffic paths
 
