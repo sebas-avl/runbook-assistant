@@ -72,5 +72,16 @@ resource "aws_ecs_service" "app" {
     assign_public_ip = false
   }
 
+  # Register every task (IP) this "service" starts in the ALB's target group
+
+  load_balancer {
+    target_group_arn = aws_lb_target_group.app.arn
+    container_name   = "app"
+    container_port   = 8000
+  }
+
+  # AWS refuses to attach a target group that has no listener yet: create the listener first
+  depends_on = [aws_lb_listener.http]
+
   tags = { Name = "runbook-assistant" }
 }

@@ -35,7 +35,7 @@ From `infra/app/`, with a tag that is already in ECR:
 terraform apply -var="image_tag=<sha>"
 ```
 
-This creates the network, the NAT Gateway, the IAM roles and the ECS service. Check that the task started:
+This creates the network, the NAT Gateway, the IAM roles, the ECS service and the load balancer. Check that the task started:
 
 ```bash
 aws ecs list-tasks --cluster runbook-assistant
@@ -43,6 +43,26 @@ aws logs tail /ecs/runbook-assistant --since 1h
 ```
 
 The logs should end with `Uvicorn running on http://0.0.0.0:8000`. Without `--since`, `aws logs tail` shows only the last 10 minutes.
+
+## Use the app
+
+The load balancer's address changes with every `apply`; Terraform prints it as `alb_url`. From `infra/app/`:
+
+```bash
+URL=$(terraform output -raw alb_url)
+curl $URL/health
+```
+
+The load balancer takes a minute or two to mark the task healthy; until then it answers `503`. Build the index once per session (it lives on the task's disk and is lost on `destroy`), then ask:
+
+```bash
+curl -X POST $URL/ingest -H "Content-Type: application/json" \
+  -d '{"documents": ["pods.md", "deployments.md", "services.md"]}'
+curl -X POST $URL/ask -H "Content-Type: application/json" \
+  -d '{"question": "What is a Pod?"}'
+```
+
+`/ingest` takes about 2 minutes (one Bedrock call per chunk).
 
 ## End a work session
 
