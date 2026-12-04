@@ -15,7 +15,7 @@ eval/               Questions with expected sources, and the latest results.
 .github/workflows/  CI: job test (ruff, pytest) and job scan (Trivy).
 infra/bootstrap/    Terraform: the S3 bucket for remote state.
 infra/persistent/   Terraform: what survives sessions (ECR, log group).
-infra/app/          Terraform: what bills by the hour (network, IAM roles, ECS).
+infra/app/          Terraform: what bills by the hour (network, IAM roles, ECS, ALB).
                     Destroyed after every session.
 docs/               Architecture diagram, run-locally and operations guides.
 ```
@@ -28,6 +28,7 @@ docs/               Architecture diagram, run-locally and operations guides.
 - Terraform (needs `AWS_PROFILE=runbook-dev`): `terraform fmt`, `validate`,
   `plan`. In `infra/app/`, pass the image tag: `-var="image_tag=<sha>"`.
 - App logs on AWS: `aws logs tail /ecs/runbook-assistant --since 1h`
+- App URL on AWS: `terraform output -raw alb_url` (from `infra/app/`).
 
 ## Things that will bite you
 
@@ -65,6 +66,9 @@ docs/               Architecture diagram, run-locally and operations guides.
 - **Terraform writes only what the IAM policy `runbook-terraform` allows.** A new
   AWS service needs that policy updated first; add permissions from the
   `AccessDenied` message.
+- **`/ingest` takes about 2 minutes behind the ALB.** The ALB's `idle_timeout`
+  (180 s in `alb.tf`) must stay above that, or the client gets a 504 while the
+  task keeps working.
 - **`docs/network.png` must match `network.tf`.** Update both in the same PR.
 - **The README states only what exists.** Update its Status, "What this project
   shows" and Key decisions in the same PR as the change.

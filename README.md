@@ -4,9 +4,9 @@
 
 A small RAG service on Amazon Bedrock that answers questions about technical documentation and cites its sources. The app is deliberately simple: this repository is about how it is tested, packaged, deployed and operated on AWS.
 
-> **Status:** the service runs on ECS Fargate in private subnets, deployed with Terraform.
+> **Status:** the service runs on ECS Fargate in private subnets, behind an Application Load Balancer that is its only public entry point, all deployed with Terraform.
 >
-> **Next:** a load balancer to make it reachable from the internet, then deployments from GitHub Actions with OIDC, and later Kubernetes.
+> **Next:** the index in S3, configuration in SSM Parameter Store, deployments from GitHub Actions with OIDC, and later Kubernetes.
 
 ## What this project shows
 
@@ -14,7 +14,7 @@ A small RAG service on Amazon Bedrock that answers questions about technical doc
 - **CI:** GitHub Actions runs lint and tests on every pull request and blocks the merge if Trivy finds a critical vulnerability; `main` is protected.
 - **Infrastructure as code:** Terraform with remote state in S3 and native locking, split into three roots by lifecycle.
 - **AWS networking:** a VPC across two availability zones, public and private subnets, a NAT Gateway and security groups that only let the load balancer reach the service.
-- **AWS compute and security:** ECR with immutable tags, ECS Fargate, least-privilege IAM roles (the app can only call its two Bedrock models) and logs in CloudWatch.
+- **AWS compute and security:** ECR with immutable tags, ECS Fargate behind an Application Load Balancer with health checks, least-privilege IAM roles (the app can only call its two Bedrock models) and logs in CloudWatch.
 - **The app:** FastAPI, Amazon Bedrock (Titan embeddings and Nova Lite), a FAISS index, tests that run without AWS credentials and a small evaluation set.
 
 ## Architecture
@@ -34,11 +34,12 @@ The diagram shows the finished AWS stage; **Status** above says what is built to
 | Image tag = commit SHA, immutable | Every deployment is traceable to a commit, and a tag can never point to a different image. |
 | Separate execution and task roles | ECS pulls the image and writes the logs with one; the app calls Bedrock with the other. Neither can do the other's job. |
 | One task until the index is in S3 | While the index is on the container's disk, a second task would not have it. Two tasks, one per zone, come once the app is stateless. |
+| HTTP on the ALB's AWS address, no custom domain | The demo is started on request and destroyed afterwards, so there is no domain to keep in sync. Production would use HTTPS with an ACM certificate and a domain. |
 | FAISS inside the app, not a vector database | Three documents and about 190 chunks: an extra service would add cost and nothing else. |
 
 ## Costs
 
-Everything that bills by the hour lives in `infra/app/` and is destroyed after every work session. A session of a few hours costs well under 1 USD, mostly the NAT Gateway (estimate from AWS list prices). Left running for a whole month, it would cost about 50 USD, which is why it is destroyed.
+Everything that bills by the hour lives in `infra/app/` and is destroyed after every work session. A session of a few hours costs well under 1 USD, mostly the NAT Gateway and the load balancer (estimate from AWS list prices). Left running for a whole month, it would cost about 70 USD, which is why it is destroyed.
 
 ## Run it
 
