@@ -10,11 +10,12 @@ and docs/operations.md the AWS tasks.
 
 ```
 main.py, ingestion.py, retrieval.py, generation.py   The app (FastAPI + RAG).
+index_store.py      Saves and loads the index in S3 (used when INDEX_BUCKET is set).
 data/docs/          Source docs (committed). data/index/ is built by /ingest.
 eval/               Questions with expected sources, and the latest results.
 .github/workflows/  CI: job test (ruff, pytest) and job scan (Trivy).
 infra/bootstrap/    Terraform: the S3 bucket for remote state.
-infra/persistent/   Terraform: what survives sessions (ECR, log group).
+infra/persistent/   Terraform: what survives sessions (ECR, log group, index bucket).
 infra/app/          Terraform: what bills by the hour (network, IAM roles, ECS, ALB).
                     Destroyed after every session.
 docs/               Architecture diagram, run-locally and operations guides.
@@ -36,13 +37,22 @@ docs/               Architecture diagram, run-locally and operations guides.
   `scripts/bedrock_smoke.py` need `AWS_PROFILE`, `AWS_REGION`,
   `EMBEDDING_MODEL_ID` and `TEXT_MODEL_ID` in the same tab, or they fail with
   `KeyError: 'AWS_REGION'`.
-- **Read env vars inside functions, never at import.** That is what lets
-  `pytest` run without AWS. Tests must not call Bedrock: monkeypatch where the
+- **Read required env vars (`os.environ[...]`) inside functions, never at import.**
+  That is what lets `pytest` run without AWS. Optional ones, like `INDEX_BUCKET`
+  in `main.py`, can be read at import with `os.environ.get`, which gives `None`. Tests must not call Bedrock or S3: monkeypatch where the
   function is used (`main.retrieve`, `ingestion.embed_text`), not where it is defined.
+  For S3, patch `index_store.get_client` with `FakeS3` from `test_index_store.py`.
 - **Don't name AWS scripts `test_*.py`.** pytest collects them and calls Bedrock.
 - **The FAISS ids are list positions.** `metadata.json` must keep the same order
   as the vectors, or answers cite the wrong text.
-- **`/ask` reloads the index on every request on purpose.** `/ingest` rebuilds it.
+- **`INDEX_BUCKET` decides where the index lives.** Set (on AWS): S3, through
+  `index_store.py`, cached in memory and downloaded again only when the ETag of
+  `index/metadata.json` changes, which is why `upload_index` writes it last.
+  Not set (locally, in tests): `data/index/` on disk, reloaded on every request.
+- **The task role can only read and write keys under `index/` in the index bucket**
+  (`infra/app/iam.tf`). A new key prefix needs that policy updated. `s3:ListBucket`
+  is there on purpose: without it S3 answers 403 instead of 404 when there is no
+  index yet, and `/ask` returns 500 instead of "Index not found".
 - **`MIN_SCORE` (0.25) was tuned on 6 questions.** After changing it, the
   chunking or `k`, rerun `eval/` and record the results.
 - **App packages go in `requirements.txt`, test tools in `requirements-dev.txt`.**

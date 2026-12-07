@@ -35,10 +35,10 @@ From `infra/app/`, with a tag that is already in ECR:
 terraform apply -var="image_tag=<sha>"
 ```
 
-This creates the network, the NAT Gateway, the IAM roles, the ECS service and the load balancer. Check that the task started:
+This creates the network, the NAT Gateway, the IAM roles, the ECS service with two tasks and the load balancer. Wait until both tasks are running:
 
 ```bash
-aws ecs list-tasks --cluster runbook-assistant
+aws ecs wait services-stable --cluster runbook-assistant --services runbook-assistant
 aws logs tail /ecs/runbook-assistant --since 1h
 ```
 
@@ -53,7 +53,7 @@ URL=$(terraform output -raw alb_url)
 curl $URL/health
 ```
 
-The load balancer takes a minute or two to mark the task healthy; until then it answers `503`. Build the index once per session (it lives on the task's disk and is lost on `destroy`), then ask:
+The load balancer takes a minute or two to mark the tasks healthy; until then it answers `503`. The index lives in the S3 bucket and survives `destroy`, so `/ingest` is only needed the first time or after the documents change. `/ask` answers `Index not found` until it has run:
 
 ```bash
 curl -X POST $URL/ingest -H "Content-Type: application/json" \
@@ -80,7 +80,7 @@ aws ec2 describe-addresses
 aws ec2 describe-nat-gateways --filter Name=state,Values=available
 ```
 
-All three should return empty lists. The ECR images and the logs are in `infra/persistent/` and are not destroyed; logs are kept for 7 days.
+All three should return empty lists. The ECR images, the logs and the index bucket are in `infra/persistent/` and are not destroyed; logs are kept for 7 days.
 
 ## Recover the bootstrap state
 
