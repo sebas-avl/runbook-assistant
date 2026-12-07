@@ -1,3 +1,5 @@
+import os
+
 from fastapi import FastAPI, HTTPException
 
 from generation import build_prompt, generate_answer
@@ -9,6 +11,8 @@ app = FastAPI()
 
 DOCS_DIR = "data/docs"
 INDEX_DIR = "data/index"
+# Set in AWS: the index lives in S3. Unset (local runs, tests): it lives in INDEX_DIR
+INDEX_BUCKET = os.environ.get("INDEX_BUCKET")
 
 @app.get("/health")
 def health_check():
@@ -21,7 +25,7 @@ def root():
 @app.post("/ask")
 def ask(request: AskRequest) -> AskResponse:
     try:
-        chunks = retrieve(request.question, INDEX_DIR)
+        chunks = retrieve(request.question, INDEX_DIR, INDEX_BUCKET)
     except FileNotFoundError:
         raise HTTPException(status_code=404, detail="Index not found. Call /ingest first")
     if not has_relevant_context(chunks):
@@ -33,7 +37,7 @@ def ask(request: AskRequest) -> AskResponse:
 @app.post("/ingest")
 def ingest(request:IngestRequest) -> IngestResponse:
     try:
-        chunks_count = ingest_documents(request.documents, DOCS_DIR, INDEX_DIR)
+        chunks_count = ingest_documents(request.documents, DOCS_DIR, INDEX_DIR, INDEX_BUCKET)
     except ValueError as error:
         raise HTTPException(status_code=400, detail=str(error))
     except FileNotFoundError:

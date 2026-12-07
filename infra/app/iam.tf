@@ -56,7 +56,7 @@ resource "aws_iam_role_policy" "execution" {
   })
 }
 
-# Task role: used by the app's code (boto3) to call Bedrock
+# Task role: used by the app's code (boto3) to call Bedrock and the index bucket
 
 resource "aws_iam_role" "task" {
   name = "runbook-assistant-task"
@@ -74,6 +74,8 @@ resource "aws_iam_role" "task" {
     Name = "runbook-assistant-task"
   }
 }
+
+#Policy to the role: Bedrock
 
 resource "aws_iam_role_policy" "task" {
   name = "invoke-bedrock-models"
@@ -109,6 +111,32 @@ resource "aws_iam_role_policy" "task" {
             "bedrock:InferenceProfileArn" = "arn:aws:bedrock:eu-north-1:${data.aws_caller_identity.current.account_id}:inference-profile/eu.amazon.nova-lite-v1:0"
           }
         }
+      }
+    ]
+  })
+}
+
+#Policy to the role: S3 bucket access (index out and in)
+
+resource "aws_iam_role_policy" "task_index" {
+  name = "read-write-index-bucket"
+  role = aws_iam_role.task.id
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Sid      = "ReadWriteIndexObjects"
+        Effect   = "Allow"
+        Action   = ["s3:GetObject", "s3:PutObject"]
+        Resource = "${data.aws_s3_bucket.index.arn}/index/*"
+      },
+      {
+        # Without it, S3 answers 403 instead of 404 while there is no index yet
+        Sid      = "ListIndexBucket"
+        Effect   = "Allow"
+        Action   = "s3:ListBucket"
+        Resource = data.aws_s3_bucket.index.arn
       }
     ]
   })

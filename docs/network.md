@@ -31,7 +31,7 @@ Calls from the tasks to these services leave through the NAT Gateway over HTTPS.
 
 ## Two tasks, one NAT
 
-Two tasks, one per availability zone, only make sense once the index lives in S3: while it is written to the container's disk, a second task would not have it and `/ask` would fail depending on which task answers. A single NAT Gateway is a single point of failure: if its zone fails, tasks in the other zone lose access to Bedrock. One NAT per zone would remove that, at about twice the cost; this project accepts the risk.
+The service runs two tasks, one per availability zone. That works because the index lives in S3: while it was written to the container's disk, only the task that ran `/ingest` had it, and `/ask` failed depending on which task answered. A single NAT Gateway is a single point of failure: if its zone fails, tasks in the other zone lose access to Bedrock. One NAT per zone would remove that, at about twice the cost; this project accepts the risk.
 
 ## The two traffic paths
 

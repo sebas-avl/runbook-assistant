@@ -11,6 +11,11 @@ data "aws_ecr_repository" "app" {
   name = "runbook-assistant"
 }
 
+# The index bucket lives in infra/persistent: read it, don't create it
+data "aws_s3_bucket" "index" {
+  bucket = "runbook-assistant-index-sebas-avl"
+}
+
 #Task definition: how to run the container 
 
 resource "aws_ecs_task_definition" "app" {
@@ -40,7 +45,8 @@ resource "aws_ecs_task_definition" "app" {
       environment = [
         { name = "AWS_REGION", value = "eu-north-1" },
         { name = "EMBEDDING_MODEL_ID", value = "amazon.titan-embed-text-v2:0" },
-        { name = "TEXT_MODEL_ID", value = "eu.amazon.nova-lite-v1:0" }
+        { name = "TEXT_MODEL_ID", value = "eu.amazon.nova-lite-v1:0" },
+        { name = "INDEX_BUCKET", value = data.aws_s3_bucket.index.id } #New variable for s3 bucket (index)
       ]
 
       logConfiguration = {
@@ -57,13 +63,13 @@ resource "aws_ecs_task_definition" "app" {
   tags = { Name = "runbook-assistant" }
 }
 
-# Service: keeps 1 task running in the private subnets
+# Service: keeps 2 tasks running in the private subnets, one per AZ
 
 resource "aws_ecs_service" "app" {
   name            = "runbook-assistant"
   cluster         = aws_ecs_cluster.main.id
   task_definition = aws_ecs_task_definition.app.arn
-  desired_count   = 1
+  desired_count   = 2
   launch_type     = "FARGATE"
 
   network_configuration {
