@@ -1,6 +1,7 @@
 from fastapi.testclient import TestClient
 
 from main import app
+from test_index_store import FakeS3  # fake S3 in memory, for the bucket tests
 
 client = TestClient(app) #creates an instance of TestClient that is connected to my real app
 
@@ -16,7 +17,8 @@ def test_root():
 
 def test_ask(monkeypatch):
     fake_chunks = [{"text": "A Pod is the smallest unit.", "source": "pods.md", "score": 0.8}]
-    monkeypatch.setattr("main.retrieve", lambda question, index_dir: fake_chunks)
+    # The fake takes the same 3 arguments as the real retrieve (question, index_dir, bucket)
+    monkeypatch.setattr("main.retrieve", lambda question, index_dir, bucket: fake_chunks)
     monkeypatch.setattr("main.generate_answer", lambda prompt: "fake answer")
     response = client.post("/ask", json={"question": "what is a pod?"})
     assert response.status_code == 200
@@ -49,7 +51,8 @@ def test_ingest_rejects_path_traversal():
 
 def test_ask_without_relevant_context(monkeypatch):
     fake_chunks = [{"text": "A Pod is the smallest unit.", "source": "pods.md", "score": 0.1}]
-    monkeypatch.setattr("main.retrieve", lambda question, index_dir: fake_chunks)
+    # The fake takes the same 3 arguments as the real retrieve (question, index_dir, bucket)
+    monkeypatch.setattr("main.retrieve", lambda question, index_dir, bucket: fake_chunks)
     
     # Trap: if /ask calls the text model, this makes the test fail.
     def fail_if_called(prompt):
@@ -72,3 +75,26 @@ def test_ask_rejects_missing_question():
 def test_ingest_rejects_empty_list():
     response = client.post("/ingest", json={"documents": []})
     assert response.status_code == 400
+
+# With INDEX_BUCKET set (as in AWS), an empty bucket behaves like a missing index on disk
+def test_ask_without_index_in_bucket(monkeypatch):
+    monkeypatch.setattr("main.INDEX_BUCKET", "bucket")
+    monkeypatch.setattr("index_store.get_client", lambda: FakeS3())
+    response = client.post("/ask", json={"question": "What is a Pod?"})
+    assert response.status_code == 404
+
+# With INDEX_BUCKET set, /ingest uploads the 2 index files to the bucket instead of the disk
+def test_ingest_uploads_to_bucket(tmp_path, monkeypatch):
+    docs_dir = tmp_path / "docs"
+    docs_dir.mkdir()
+    (docs_dir / "doc1.md").write_text("hello world " * 100, encoding="utf-8")
+    s3 = FakeS3()
+    monkeypatch.setattr("main.DOCS_DIR", str(docs_dir))
+    monkeypatch.setattr("main.INDEX_BUCKET", "bucket")
+    monkeypatch.setattr("index_store.get_client", lambda: s3)
+    monkeypatch.setattr("ingestion.embed_text", lambda text: [1.0, 0.0, 0.0])
+
+    response = client.post("/ingest", json={"documents": ["doc1.md"]})
+
+    assert response.status_code == 200
+    assert set(s3.objects) == {"index/index.faiss", "index/metadata.json"}
