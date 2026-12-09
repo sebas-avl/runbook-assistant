@@ -64,6 +64,25 @@ curl -X POST $URL/ask -H "Content-Type: application/json" \
 
 `/ingest` takes about 2 minutes (one Bedrock call per chunk).
 
+## Change a setting
+
+Model IDs, the index bucket, `top-k` and `min-score` are SSM parameters, defined in `infra/app/ssm.tf`. ECS reads them only when a task starts, so a change needs a new deployment. From `infra/app/`:
+
+```bash
+terraform apply -var="image_tag=<sha>"
+aws ecs update-service --cluster runbook-assistant --service runbook-assistant --force-new-deployment
+aws ecs wait services-stable --cluster runbook-assistant --services runbook-assistant
+```
+
+## Query the logs
+
+Each request writes one JSON line (`request_id`, `method`, `path`, `status`, `latency_ms`). In CloudWatch Logs Insights (Log Analytics in the new console), on the log group `/ecs/runbook-assistant`:
+
+```
+filter path = "/ask"
+| stats count(*) as requests, avg(latency_ms) as avg_ms, max(latency_ms) as max_ms by status
+```
+
 ## End a work session
 
 The NAT Gateway and its Elastic IP bill by the hour. From `infra/app/`:

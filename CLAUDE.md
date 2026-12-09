@@ -53,6 +53,14 @@ docs/               Architecture diagram, run-locally and operations guides.
   (`infra/app/iam.tf`). A new key prefix needs that policy updated. `s3:ListBucket`
   is there on purpose: without it S3 answers 403 instead of 404 when there is no
   index yet, and `/ask` returns 500 instead of "Index not found".
+- **On AWS, the configuration comes from SSM** (`infra/app/ssm.tf`), passed to the
+  container as `secrets` and read by ECS only when a task starts. A new value needs
+  `terraform apply` and a new deployment (`aws ecs update-service --force-new-deployment`).
+  `TOP_K` and `MIN_SCORE` also have defaults in `retrieval.py` for local runs and tests:
+  keep them equal to `ssm.tf`. Changing `EMBEDDING_MODEL_ID` needs a new `/ingest`.
+- **Each request is logged as one JSON line by the middleware in `main.py`.** uvicorn's
+  own access log is off (`--no-access-log` in the `Dockerfile`), and successful
+  `/health` checks are not logged. Tests read the line with `caplog`.
 - **`MIN_SCORE` (0.25) was tuned on 6 questions.** After changing it, the
   chunking or `k`, rerun `eval/` and record the results.
 - **App packages go in `requirements.txt`, test tools in `requirements-dev.txt`.**
