@@ -1,3 +1,5 @@
+import json
+
 from fastapi.testclient import TestClient
 
 from main import app
@@ -98,3 +100,19 @@ def test_ingest_uploads_to_bucket(tmp_path, monkeypatch):
 
     assert response.status_code == 200
     assert set(s3.objects) == {"index/index.faiss", "index/metadata.json"}
+
+# Every request writes one JSON line with its request ID, and the response carries that ID
+def test_request_is_logged_as_json(caplog):
+    caplog.set_level("INFO", logger="runbook")
+    response = client.get("/")
+    line = json.loads(caplog.records[-1].getMessage())
+    assert line["path"] == "/"
+    assert line["status"] == 200
+    assert line["request_id"] == response.headers["X-Request-ID"]
+    assert line["latency_ms"] >= 0
+
+# Successful health checks are noise: the ALB sends one every few seconds
+def test_successful_health_check_is_not_logged(caplog):
+    caplog.set_level("INFO", logger="runbook")
+    client.get("/health")
+    assert caplog.records == []

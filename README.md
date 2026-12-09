@@ -4,9 +4,9 @@
 
 A small RAG service on Amazon Bedrock that answers questions about technical documentation and cites its sources. The app is deliberately simple: this repository is about how it is tested, packaged, deployed and operated on AWS.
 
-> **Status:** the service runs as two ECS Fargate tasks, one per availability zone, in private subnets, behind an Application Load Balancer that is its only public entry point. The RAG index lives in a private S3 bucket, so the tasks are stateless and either one can answer. All deployed with Terraform.
+> **Status:** the service runs as two ECS Fargate tasks, one per availability zone, in private subnets, behind an Application Load Balancer that is its only public entry point. The RAG index lives in a private S3 bucket, so the tasks are stateless and either one can answer. The app's configuration comes from SSM Parameter Store, and every request writes one JSON log line that CloudWatch Logs Insights can query. All deployed with Terraform.
 >
-> **Next:** configuration in SSM Parameter Store, deployments from GitHub Actions with OIDC, and later Kubernetes.
+> **Next:** Terraform modules with `dev` and `prod`, deployments from GitHub Actions with OIDC, and later Kubernetes.
 
 ## What this project shows
 
@@ -14,7 +14,7 @@ A small RAG service on Amazon Bedrock that answers questions about technical doc
 - **CI:** GitHub Actions runs lint and tests on every pull request and blocks the merge if Trivy finds a critical vulnerability; `main` is protected.
 - **Infrastructure as code:** Terraform with remote state in S3 and native locking, split into three roots by lifecycle.
 - **AWS networking:** a VPC across two availability zones, public and private subnets, a NAT Gateway and security groups that only let the load balancer reach the service.
-- **AWS compute and security:** ECR with immutable tags, two stateless ECS Fargate tasks behind an Application Load Balancer with health checks, the index in a private, encrypted S3 bucket with public access blocked, least-privilege IAM roles (the app can only call its two Bedrock models and read and write its own index) and logs in CloudWatch.
+- **AWS compute and security:** ECR with immutable tags, two stateless ECS Fargate tasks behind an Application Load Balancer with health checks, the index in a private, encrypted S3 bucket with public access blocked, least-privilege IAM roles (the app can only call its two Bedrock models and read and write its own index), configuration in SSM Parameter Store and structured JSON logs in CloudWatch.
 - **The app:** FastAPI, Amazon Bedrock (Titan embeddings and Nova Lite), a FAISS index, tests that run without AWS credentials and a small evaluation set.
 
 ## Architecture
@@ -34,6 +34,8 @@ The diagram shows the finished AWS stage; **Status** above says what is built to
 | Image tag = commit SHA, immutable | Every deployment is traceable to a commit, and a tag can never point to a different image. |
 | Separate execution and task roles | ECS pulls the image and writes the logs with one; the app calls Bedrock and its index bucket with the other. Neither can do the other's job. |
 | The index in S3, cached in memory by ETag | With the index on the container's disk, only the task that ran `/ingest` could answer (seen in the logs with two tasks). In S3 every task reads the same index. Each `/ask` sends a cheap `HeadObject` and downloads the index again only when its ETag has changed. |
+| Configuration in SSM, read by ECS at task start | Models, bucket, top-k and the relevance threshold change without a new image: change the value in Terraform, apply, redeploy. The task definition holds only the parameters' ARNs (`secrets`), not their values. Tested: `min-score` set to 0.99 made `/ask` answer "I don't know". |
+| One JSON log line per request | Request ID, path, status and latency as fields, so Logs Insights can filter and aggregate (average and worst latency per status). Successful health checks are not logged: the ALB sends one every few seconds. |
 | Two tasks, one per availability zone | Once the app is stateless, a task can fail or be replaced without losing anything. Tested: a request every second for a minute while one task was stopped, 60 of 60 answered. |
 | Source documents in the image, not in S3 | The problem was the shared index, not the documents, which are the same in every task. Changing a document means a new image, a deployment and a new `/ingest`, like any other change. |
 | HTTP on the ALB's AWS address, no custom domain | The demo is started on request and destroyed afterwards, so there is no domain to keep in sync. Production would use HTTPS with an ACM certificate and a domain. |
@@ -73,7 +75,7 @@ pytest --cov=. --cov-report=term-missing
 ruff check .
 ```
 
-The tests replace Bedrock and S3 with fakes (S3 is a small in-memory class), so they run without AWS credentials, as they do in CI. Coverage is 97%; the uncovered lines are the real AWS clients, which are checked by hand on AWS.
+The tests replace Bedrock and S3 with fakes (S3 is a small in-memory class), so they run without AWS credentials, as they do in CI. They also check the JSON log line and that `TOP_K` and `MIN_SCORE` from the environment change the results. Coverage is 97%; the uncovered lines are the real AWS clients, which are checked by hand on AWS.
 
 `eval/questions.md` holds 6 questions with their expected sources (5 about Kubernetes, 1 off-topic); `eval/results.md` records the latest run: 6 of 6 correct. The `0.25` threshold was calibrated on those 6 questions only.
 

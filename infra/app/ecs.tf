@@ -42,11 +42,17 @@ resource "aws_ecs_task_definition" "app" {
         { containerPort = 8000, protocol = "tcp" }
       ]
 
+      # Only where the task runs. The app configuration comes from SSM (ssm.tf)
       environment = [
-        { name = "AWS_REGION", value = "eu-north-1" },
-        { name = "EMBEDDING_MODEL_ID", value = "amazon.titan-embed-text-v2:0" },
-        { name = "TEXT_MODEL_ID", value = "eu.amazon.nova-lite-v1:0" },
-        { name = "INDEX_BUCKET", value = data.aws_s3_bucket.index.id } #New variable for s3 bucket (index)
+        { name = "AWS_REGION", value = "eu-north-1" }
+      ]
+
+      # ECS reads each parameter when the task starts and sets it as an env var: text-model-id -> TEXT_MODEL_ID
+      secrets = [
+        for key, p in aws_ssm_parameter.app : {
+          name      = upper(replace(key, "-", "_"))
+          valueFrom = p.arn
+        }
       ]
 
       logConfiguration = {
