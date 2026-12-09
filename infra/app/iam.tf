@@ -1,7 +1,7 @@
 # Who is running Terraform: used to build ARNs without writing the account ID in the repo
 data "aws_caller_identity" "current" {}
 
-# Execution role: used by ECS itself to pull the image from ECR and write the logs
+# Execution role: used by ECS itself to pull the image from ECR, write the logs and read the app configuration from SSM
 
 resource "aws_iam_role" "execution" {
   name = "runbook-assistant-execution"
@@ -21,7 +21,7 @@ resource "aws_iam_role" "execution" {
 }
 
 resource "aws_iam_role_policy" "execution" {
-  name = "pull-image-and-write-logs"
+  name = "pull-image-write-logs-read-config"
   role = aws_iam_role.execution.id
 
   policy = jsonencode({
@@ -51,6 +51,13 @@ resource "aws_iam_role_policy" "execution" {
           "logs:PutLogEvents"
         ]
         Resource = "arn:aws:logs:eu-north-1:${data.aws_caller_identity.current.account_id}:log-group:/ecs/runbook-assistant:*"
+      },
+      {
+        # ECS reads the app configuration from SSM when a task starts
+        Sid      = "ReadAppParameters"
+        Effect   = "Allow"
+        Action   = "ssm:GetParameters"
+        Resource = [for p in aws_ssm_parameter.app : p.arn]
       }
     ]
   })
