@@ -79,8 +79,8 @@ resource "aws_ecs_service" "app" {
   launch_type     = "FARGATE"
 
   network_configuration {
-    subnets          = [aws_subnet.private_a.id, aws_subnet.private_b.id]
-    security_groups  = [aws_security_group.service.id]
+    subnets          = var.private_subnet_ids
+    security_groups  = [var.service_security_group_id]
     assign_public_ip = false
   }
 

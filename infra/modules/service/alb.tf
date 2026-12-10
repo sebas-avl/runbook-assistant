@@ -4,8 +4,8 @@ resource "aws_lb" "main" {
   name               = "runbook-assistant"
   load_balancer_type = "application"
   internal           = false # public: reachable from the internet
-  subnets            = [aws_subnet.public_a.id, aws_subnet.public_b.id]
-  security_groups    = [aws_security_group.alb.id]
+  subnets            = var.public_subnet_ids
+  security_groups    = [var.alb_security_group_id]
   idle_timeout       = 180 # /ingest calls Titan ~190 times and takes about 2 minutes; the default 60 s cuts it with a 504
 
   tags = { Name = "runbook-assistant" }
@@ -18,7 +18,7 @@ resource "aws_lb_target_group" "app" {
   port                 = 8000
   protocol             = "HTTP"
   target_type          = "ip" # Fargate with awsvpc: each task has its own ENI and IP (EC2 would use "instance")
-  vpc_id               = aws_vpc.main.id
+  vpc_id               = var.vpc_id
   deregistration_delay = 30 # default is 300 s. Requests are short, so destroy and deploys stay fast
 
   health_check {

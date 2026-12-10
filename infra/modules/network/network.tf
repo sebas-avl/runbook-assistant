@@ -1,3 +1,8 @@
+# Every resource name starts with this, so dev and prod are told apart in the console
+locals {
+  name = "runbook-assistant-${var.environment}"
+}
+
 # VPC
 resource "aws_vpc" "main" {
   cidr_block           = "10.0.0.0/16"
@@ -5,7 +10,7 @@ resource "aws_vpc" "main" {
   enable_dns_hostnames = true
 
   tags = {
-    Name = "runbook-assistant"
+    Name = "${local.name}"
   }
 }
 
@@ -16,7 +21,7 @@ resource "aws_subnet" "public_a" {
   availability_zone = "eu-north-1a"
 
   tags = {
-    Name = "runbook-assistant-public-a"
+    Name = "${local.name}-public-a"
   }
 }
 
@@ -26,7 +31,7 @@ resource "aws_subnet" "public_b" {
   availability_zone = "eu-north-1b"
 
   tags = {
-    Name = "runbook-assistant-public-b"
+    Name = "${local.name}-public-b"
   }
 }
 
@@ -37,7 +42,7 @@ resource "aws_subnet" "private_a" {
   availability_zone = "eu-north-1a"
 
   tags = {
-    Name = "runbook-assistant-private-a"
+    Name = "${local.name}-private-a"
   }
 }
 
@@ -47,7 +52,7 @@ resource "aws_subnet" "private_b" {
   availability_zone = "eu-north-1b"
 
   tags = {
-    Name = "runbook-assistant-private-b"
+    Name = "${local.name}-private-b"
   }
 }
 
@@ -57,7 +62,7 @@ resource "aws_internet_gateway" "main" {
   vpc_id = aws_vpc.main.id
 
   tags = {
-    Name = "runbook-assistant"
+    Name = "${local.name}"
   }
 }
 
@@ -66,7 +71,7 @@ resource "aws_route_table" "public" {
   vpc_id = aws_vpc.main.id
 
   tags = {
-    Name = "runbook-assistant-public"
+    Name = "${local.name}-public"
   }
 }
 
@@ -92,7 +97,7 @@ resource "aws_route_table" "private" {
   vpc_id = aws_vpc.main.id
 
   tags = {
-    Name = "runbook-assistant-private"
+    Name = "${local.name}-private"
   }
 }
 
@@ -108,23 +113,23 @@ resource "aws_route_table_association" "private_b" {
 
 #Security Group of ALB (is open on port 80)
 resource "aws_security_group" "alb" {
-  name        = "runbook-assistant-alb"
+  name        = "${local.name}-alb"
   description = "Load Balancer: HTTP from the internet"
   vpc_id      = aws_vpc.main.id
 
   tags = {
-    Name = "runbook-assistant-alb"
+    Name = "${local.name}-alb"
   }
 }
 
 #Security Group of Service - ECS service accepts traffic only from ALB
 resource "aws_security_group" "service" {
-  name        = "runbook-assistant-service"
+  name        = "${local.name}-service"
   description = "ECS service: only traffic from the load balancer"
   vpc_id      = aws_vpc.main.id
 
   tags = {
-    Name = "runbook-assistant-service"
+    Name = "${local.name}-service"
   }
 }
 
@@ -168,7 +173,7 @@ resource "aws_eip" "nat" {
   domain = "vpc"
 
   tags = {
-    Name = "runbook-assistant-nat"
+    Name = "${local.name}-nat"
   }
 }
 
@@ -177,7 +182,7 @@ resource "aws_nat_gateway" "main" {
   subnet_id     = aws_subnet.public_a.id
 
   tags = {
-    Name = "runbook-assistant"
+    Name = "${local.name}"
   }
 
   depends_on = [aws_internet_gateway.main]
